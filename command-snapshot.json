@@ -1,0 +1,10 @@
+[
+  {
+    "alias": [],
+    "command": "migrate:permset:copy",
+    "flagAliases": [],
+    "flagChars": ["f", "s", "t"],
+    "flags": ["api-version", "fields", "flags-dir", "include-profile-owned", "json", "source-org", "target-org"],
+    "plugin": "@salesforce/plugin-migrate-permset-perms"
+  }
+]
