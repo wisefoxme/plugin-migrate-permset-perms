@@ -3,8 +3,9 @@
  */
 
 import type { Connection } from '@salesforce/core';
-import type { PermSpec } from './fields.js';
-import { fieldSpecs } from './fields.js';
+import { OBJECT_ASSIGN_PREFIX } from './assignSpec.js';
+import type { FieldPermSpec, PermSpec } from './fields.js';
+import { fieldSpecs, parsePerms } from './fields.js';
 import type { FieldNameCache } from './toolingSchema.js';
 import { entityExists, loadPermissionableFieldNamesForEntity } from './toolingSchema.js';
 
@@ -135,4 +136,116 @@ export async function validatePermMetadata(
   }
 
   return { warnings, specs: filterSpecs(specs, skippedObjects, skippedFields) };
+}
+
+export type AssignMetadataResult = {
+  warnings: string[];
+  /** Canonical fields (Object.Field) that exist on the target and may be assigned. */
+  validCanonicalFields: Set<string>;
+};
+
+/**
+ * Target-org-only validation for `migrate permset assign`: objects/fields must exist in Tooling (or are skipped with warnings when not strict).
+ */
+export async function validateAssignMetadata(
+  target: Connection,
+  canonicalFields: string[],
+  options?: { strict?: boolean; targetFieldCache?: FieldNameCache }
+): Promise<AssignMetadataResult> {
+  const strict = options?.strict === true;
+  const tgtCache = options?.targetFieldCache;
+  if (canonicalFields.length === 0) {
+    return { warnings: [], validCanonicalFields: new Set() };
+  }
+
+  const objectPseudoKeys: string[] = [];
+  const fieldCanon: string[] = [];
+  for (const cf of canonicalFields) {
+    if (cf.startsWith(OBJECT_ASSIGN_PREFIX)) {
+      objectPseudoKeys.push(cf);
+    } else {
+      fieldCanon.push(cf);
+    }
+  }
+
+  const warnings: string[] = [];
+  const validCanonicalFields = new Set<string>();
+
+  const objectEntityChunks = await Promise.all(
+    objectPseudoKeys.map(async (pseudo) => {
+      const obj = pseudo.slice(OBJECT_ASSIGN_PREFIX.length);
+      return { pseudo, obj, tgtEntity: obj ? await entityExists(target, obj) : false };
+    })
+  );
+  for (const { pseudo, obj, tgtEntity } of objectEntityChunks) {
+    if (!obj) {
+      if (strict) {
+        throw new Error(`Invalid object assign key "${pseudo}".`);
+      }
+      warnings.push(`Invalid object assign key "${pseudo}"; skipping.`);
+      continue;
+    }
+    if (!tgtEntity) {
+      if (strict) {
+        throw new Error(`Object "${obj}" does not exist in the target org (Tooling EntityDefinition).`);
+      }
+      warnings.push(`Object "${obj}" does not exist on the target org; skipping object-level permissions for it.`);
+      continue;
+    }
+    validCanonicalFields.add(pseudo);
+  }
+
+  if (fieldCanon.length === 0) {
+    return { warnings, validCanonicalFields };
+  }
+
+  const specs = parsePerms(fieldCanon.join(','));
+  const fs = fieldSpecs(specs);
+  const objects = [...new Set(fs.map((s) => s.objectApiName))];
+
+  const skippedObjects = new Set<string>();
+  const entityChunks = await Promise.all(
+    objects.map(async (obj) => ({ obj, tgtEntity: await entityExists(target, obj) }))
+  );
+  for (const { obj, tgtEntity } of entityChunks) {
+    if (!tgtEntity) {
+      if (strict) {
+        throw new Error(`Object "${obj}" does not exist in the target org (Tooling EntityDefinition).`);
+      }
+      skippedObjects.add(obj);
+      warnings.push(`Object "${obj}" does not exist on the target org; skipping.`);
+    }
+  }
+
+  const objectsWithFieldChecks = objects.filter((obj) => !skippedObjects.has(obj));
+
+  const fieldChunks = await Promise.all(
+    objectsWithFieldChecks.map(async (obj) => {
+      const fieldsToCheck = fs.filter((s) => s.objectApiName === obj);
+      if (fieldsToCheck.length === 0) {
+        return { fieldsToCheck: [] as FieldPermSpec[], tgtFields: new Set<string>() };
+      }
+      const tgtFields = await loadPermissionableFieldNamesForEntity(target, obj, tgtCache);
+      return { fieldsToCheck, tgtFields };
+    })
+  );
+
+  for (let i = 0; i < objectsWithFieldChecks.length; i++) {
+    const obj = objectsWithFieldChecks[i];
+    const { fieldsToCheck, tgtFields } = fieldChunks[i];
+    for (const spec of fieldsToCheck) {
+      if (!tgtFields.has(spec.fieldApiName)) {
+        if (strict) {
+          throw new Error(
+            `Field "${spec.canonicalField}" does not exist on the target org (Tooling FieldDefinition for ${obj}).`
+          );
+        }
+        warnings.push(`Field "${spec.canonicalField}" does not exist on the target org; skipping.`);
+        continue;
+      }
+      validCanonicalFields.add(spec.canonicalField);
+    }
+  }
+
+  return { warnings, validCanonicalFields };
 }

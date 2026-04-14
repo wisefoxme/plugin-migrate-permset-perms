@@ -50,24 +50,33 @@ export type SyncResult = {
   warnings: string[];
 };
 
-/** Composite key: permission set match key + SobjectType + Field API name (see `fieldMapKey`). */
-type FieldKey = string;
+/** Composite key: permission set match key + SobjectType + Field API name (see `fieldPermissionCompositeKey`). */
+export type FieldPermissionCompositeKey = string;
+type FieldKey = FieldPermissionCompositeKey;
 /** Composite key: permission set match key + SobjectType (see `objectMapKey`). */
 type ObjectKey = string;
 
-type TargetObjectPermRow = {
+export type TargetObjectPermRow = {
   id: string;
   booleans: Record<string, boolean>;
 };
 
 /** Stable key for one FieldPermissions row: `psKey##SobjectType##Field`. */
-function fieldMapKey(psKey: string, sobjectType: string, field: string): FieldKey {
+export function fieldPermissionCompositeKey(psKey: string, sobjectType: string, field: string): string {
   return `${psKey}##${sobjectType}##${field}`;
 }
 
+function fieldMapKey(psKey: string, sobjectType: string, field: string): FieldKey {
+  return fieldPermissionCompositeKey(psKey, sobjectType, field);
+}
+
 /** Stable key for one ObjectPermissions row: `psKey##SobjectType`. */
-function objectMapKey(psKey: string, sobjectType: string): ObjectKey {
+export function objectPermissionRowKey(psKey: string, sobjectType: string): string {
   return `${psKey}##${sobjectType}`;
+}
+
+function objectMapKey(psKey: string, sobjectType: string): ObjectKey {
+  return objectPermissionRowKey(psKey, sobjectType);
 }
 
 /** Map a FieldPermissions query row to our cross-org permission set key. */
@@ -372,7 +381,7 @@ function buildSourceObjectMapWithParentMap(
 }
 
 /** Target object-level rows keyed by `objectMapKey`, with row id for updates/deletes. */
-function buildTargetObjectMap(
+export function buildTargetObjectMap(
   rows: ObjectPermissionRecord[],
   targetByKey: Map<string, PermissionSetRow>
 ): Map<ObjectKey, TargetObjectPermRow> {
@@ -423,20 +432,24 @@ type ObjectUpdate = Record<string, string | boolean> & { Id: string };
 
 type ObjectDelete = { Id: string };
 
-type FieldOps = {
+export type FieldPermissionDmlBatch = {
   inserts: FieldInsert[];
   updates: FieldUpdate[];
   deletes: FieldDelete[];
 };
 
-type ObjectOps = {
+type FieldOps = FieldPermissionDmlBatch;
+
+export type ObjectPermissionDmlBatch = {
   inserts: ObjectInsert[];
   updates: ObjectUpdate[];
   deletes: ObjectDelete[];
 };
 
-/** Inverse of `fieldMapKey` (field segment may contain `##` so we join the tail). */
-function parseFieldCompositeKey(k: FieldKey): { psKey: string; sobjectType: string; field: string } {
+type ObjectOps = ObjectPermissionDmlBatch;
+
+/** Inverse of `fieldPermissionCompositeKey` (field segment may contain `##` so we join the tail). */
+export function parseFieldPermissionCompositeKey(k: FieldKey): { psKey: string; sobjectType: string; field: string } {
   const parts = k.split('##');
   if (parts.length < 3) {
     throw new SfError(`Invalid internal field key: ${k}`);
@@ -445,8 +458,8 @@ function parseFieldCompositeKey(k: FieldKey): { psKey: string; sobjectType: stri
   return { psKey, sobjectType, field: rest.join('##') };
 }
 
-/** Inverse of `objectMapKey`. */
-function parseObjectCompositeKey(k: ObjectKey): { psKey: string; sobjectType: string } {
+/** Inverse of `objectPermissionRowKey`. */
+export function parseObjectPermissionRowKey(k: ObjectKey): { psKey: string; sobjectType: string } {
   const idx = k.indexOf('##');
   if (idx < 0) {
     throw new SfError(`Invalid internal object key: ${k}`);
@@ -454,10 +467,110 @@ function parseObjectCompositeKey(k: ObjectKey): { psKey: string; sobjectType: st
   return { psKey: k.slice(0, idx), sobjectType: k.slice(idx + 2) };
 }
 
+function parseObjectCompositeKey(k: ObjectKey): { psKey: string; sobjectType: string } {
+  return parseObjectPermissionRowKey(k);
+}
+
 /**
  * Field-level diff: insert/update from `source`; delete any `target` key missing from `source`.
  * Exported for unit tests (e.g. source empty ⇒ delete target-only rows).
  */
+/**
+ * Diff for YAML assign / declarative updates: only keys present in `desired` are considered; other existing
+ * FieldPermissions rows are left unchanged.
+ */
+export function diffFieldPermissionsAssign(
+  desired: Map<FieldKey, { read: boolean; edit: boolean }>,
+  target: Map<FieldKey, { id: string; read: boolean; edit: boolean }>,
+  targetByKey: Map<string, PermissionSetRow>
+): FieldOps {
+  const inserts: FieldInsert[] = [];
+  const updates: FieldUpdate[] = [];
+  const deletes: FieldDelete[] = [];
+
+  for (const [k, d] of desired) {
+    const { psKey, sobjectType, field } = parseFieldPermissionCompositeKey(k);
+    const ps = targetByKey.get(psKey);
+    if (!ps) {
+      continue;
+    }
+    const tgt = target.get(k);
+    if (!d.read && !d.edit) {
+      if (tgt) {
+        deletes.push({ Id: tgt.id });
+      }
+      continue;
+    }
+    if (!tgt) {
+      inserts.push({
+        ParentId: permissionSetRecordId(ps),
+        SobjectType: sobjectType,
+        Field: field,
+        PermissionsRead: d.read,
+        PermissionsEdit: d.edit,
+      });
+    } else if (tgt.read !== d.read || tgt.edit !== d.edit) {
+      updates.push({ Id: tgt.id, PermissionsRead: d.read, PermissionsEdit: d.edit });
+    }
+  }
+
+  return { inserts, updates, deletes };
+}
+
+/**
+ * Object-level assign diff: only `PermissionsRead` / `PermissionsEdit` are set from `desired`; other object permission
+ * booleans are preserved from the target row on update, or false on insert.
+ */
+export function diffObjectPermissionsAssign(
+  desired: Map<ObjectKey, { read: boolean; edit: boolean }>,
+  target: Map<ObjectKey, TargetObjectPermRow>,
+  targetByKey: Map<string, PermissionSetRow>
+): ObjectOps {
+  const inserts: ObjectInsert[] = [];
+  const updates: ObjectUpdate[] = [];
+  const deletes: ObjectDelete[] = [];
+
+  for (const [k, d] of desired) {
+    const { psKey, sobjectType } = parseObjectPermissionRowKey(k);
+    const ps = targetByKey.get(psKey);
+    if (!ps) {
+      continue;
+    }
+    const tgt = target.get(k);
+    if (!d.read && !d.edit) {
+      if (tgt) {
+        deletes.push({ Id: tgt.id });
+      }
+      continue;
+    }
+    if (!tgt) {
+      const row: ObjectInsert = {
+        ParentId: permissionSetRecordId(ps),
+        SobjectType: sobjectType,
+      };
+      for (const f of OBJECT_PERMISSION_BOOLEAN_FIELDS) {
+        row[f] = false;
+      }
+      row.PermissionsRead = d.read;
+      row.PermissionsEdit = d.edit;
+      inserts.push(row);
+    } else {
+      const next = { ...tgt.booleans };
+      next.PermissionsRead = d.read;
+      next.PermissionsEdit = d.edit;
+      if (!objectBooleansEqual(next, tgt.booleans)) {
+        const row: ObjectUpdate = { Id: tgt.id };
+        for (const f of OBJECT_PERMISSION_BOOLEAN_FIELDS) {
+          row[f] = next[f];
+        }
+        updates.push(row);
+      }
+    }
+  }
+
+  return { inserts, updates, deletes };
+}
+
 export function diffFieldPermissions(
   source: Map<FieldKey, { read: boolean; edit: boolean }>,
   target: Map<FieldKey, { id: string; read: boolean; edit: boolean }>,
@@ -468,7 +581,7 @@ export function diffFieldPermissions(
   const deletes: FieldDelete[] = [];
 
   for (const [k, src] of source) {
-    const { psKey, sobjectType, field } = parseFieldCompositeKey(k);
+    const { psKey, sobjectType, field } = parseFieldPermissionCompositeKey(k);
     const ps = targetByKey.get(psKey);
     if (!ps) {
       continue;
@@ -542,10 +655,12 @@ function diffObjectPermissions(
 
 const DML_BATCH = 200;
 
-type DmlCounts = {
+export type PermissionDmlCounts = {
   field: { inserted: number; updated: number; deleted: number };
   object: { inserted: number; updated: number; deleted: number };
 };
+
+type DmlCounts = PermissionDmlCounts;
 
 /** Run create/update then deletes in batch on the target connection. */
 async function applyObjectAndFieldPermissions(
@@ -644,4 +759,23 @@ async function applyObjectAndFieldPermissions(
       deleted: objectOps.deletes.length,
     },
   };
+}
+
+/** FieldPermissions create/update/delete only (no ObjectPermissions). */
+export async function applyFieldPermissionDml(
+  conn: Connection,
+  fieldOps: FieldPermissionDmlBatch
+): Promise<{ inserted: number; updated: number; deleted: number }> {
+  const emptyObject: ObjectOps = { inserts: [], updates: [], deletes: [] };
+  const dml = await applyObjectAndFieldPermissions(conn, emptyObject, fieldOps);
+  return dml.field;
+}
+
+/** ObjectPermissions + FieldPermissions DML (assign command). */
+export async function applyAssignPermissionDml(
+  conn: Connection,
+  objectOps: ObjectPermissionDmlBatch,
+  fieldOps: FieldPermissionDmlBatch
+): Promise<DmlCounts> {
+  return applyObjectAndFieldPermissions(conn, objectOps, fieldOps);
 }

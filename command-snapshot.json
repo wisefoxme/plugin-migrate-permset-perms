@@ -1,10 +1,27 @@
 [
   {
     "alias": [],
+    "command": "migrate:permset:assign",
+    "flagAliases": [],
+    "flagChars": ["f", "t"],
+    "flags": ["api-version", "file", "flags-dir", "include-profile-owned", "json", "strict", "target-org"],
+    "plugin": "@salesforce/plugin-migrate-permset-perms"
+  },
+  {
+    "alias": [],
     "command": "migrate:permset:copy",
     "flagAliases": [],
     "flagChars": ["p", "s", "t"],
-    "flags": ["api-version", "flags-dir", "include-profile-owned", "json", "perms", "source-org", "target-org"],
+    "flags": [
+      "api-version",
+      "flags-dir",
+      "include-profile-owned",
+      "json",
+      "perms",
+      "source-org",
+      "strict",
+      "target-org"
+    ],
     "plugin": "@salesforce/plugin-migrate-permset-perms"
   }
 ]

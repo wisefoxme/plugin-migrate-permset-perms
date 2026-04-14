@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import type { Connection } from '@salesforce/core';
 import { parsePerms } from '../../src/shared/fields.js';
-import { validatePermMetadata } from '../../src/shared/metadata.js';
+import { validateAssignMetadata, validatePermMetadata } from '../../src/shared/metadata.js';
 
 /** Mocks Tooling EntityDefinition + FieldDefinition responses per SOQL. */
 function connWithTooling(handlers: { entity?: boolean; fields?: Array<{ QualifiedApiName: string }> }): Connection {
@@ -75,5 +75,32 @@ describe('validatePermMetadata', () => {
     const r = await validatePermMetadata(source, target, specs);
     expect(r.warnings).to.deep.equal([]);
     expect(r.specs).to.have.length(1);
+  });
+});
+
+describe('validateAssignMetadata', () => {
+  it('returns valid canonical fields on the target when metadata exists', async () => {
+    const target = connWithTooling({
+      fields: [{ QualifiedApiName: 'Name' }],
+    });
+    const r = await validateAssignMetadata(target, ['Account.Name'], { strict: true });
+    expect(r.validCanonicalFields.has('Account.Name')).to.equal(true);
+    expect(r.warnings).to.deep.equal([]);
+  });
+
+  it('skips fields missing on the target when not strict', async () => {
+    const target = connWithTooling({
+      fields: [{ QualifiedApiName: 'Name' }],
+    });
+    const r = await validateAssignMetadata(target, ['Account.Name', 'Account.Phone'], { strict: false });
+    expect(r.validCanonicalFields.has('Account.Name')).to.equal(true);
+    expect(r.validCanonicalFields.has('Account.Phone')).to.equal(false);
+    expect(r.warnings.some((w) => /Phone.*target org/i.test(w))).to.equal(true);
+  });
+
+  it('validates object: pseudo keys with EntityDefinition only', async () => {
+    const target = connWithTooling({ entity: true });
+    const r = await validateAssignMetadata(target, ['object:Account'], { strict: true });
+    expect(r.validCanonicalFields.has('object:Account')).to.equal(true);
   });
 });

@@ -1,0 +1,18 @@
+PermsetGroups:
+  - name: 'Group 1'
+    permsets: ['Testing_2']
+Upsert:
+  - Objects:
+      - name: 'Account'
+        perms:
+          - type: read
+            permsets: ['Group 1']
+          - type: edit
+            permsets: ['Group 1']
+  - Fields:
+      - name: 'Account.Description'
+        perms:
+          - type: read
+            permsets: ['Group 1']
+          - type: edit
+            permsets: ['Group 1']

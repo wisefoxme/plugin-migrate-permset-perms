@@ -1,0 +1,100 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$ref": "#/definitions/MigratePermsetAssignResult",
+  "definitions": {
+    "MigratePermsetAssignResult": {
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "targetOrg": {
+                "type": "string"
+              },
+              "username": {
+                "type": "string"
+              },
+              "result": {
+                "$ref": "#/definitions/SyncResult"
+              }
+            },
+            "required": ["targetOrg", "username", "result"],
+            "additionalProperties": false
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": ["results", "warnings"],
+      "additionalProperties": false,
+      "description": "JSON aggregate when one or more `--target-org` values are used."
+    },
+    "SyncResult": {
+      "type": "object",
+      "properties": {
+        "fieldPermissions": {
+          "type": "object",
+          "properties": {
+            "inserted": {
+              "type": "number"
+            },
+            "updated": {
+              "type": "number"
+            },
+            "deleted": {
+              "type": "number"
+            }
+          },
+          "required": ["inserted", "updated", "deleted"],
+          "additionalProperties": false
+        },
+        "objectPermissions": {
+          "type": "object",
+          "properties": {
+            "inserted": {
+              "type": "number"
+            },
+            "updated": {
+              "type": "number"
+            },
+            "deleted": {
+              "type": "number"
+            }
+          },
+          "required": ["inserted", "updated", "deleted"],
+          "additionalProperties": false
+        },
+        "skippedPermissionSets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": ["key", "reason"],
+            "additionalProperties": false
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": ["fieldPermissions", "objectPermissions", "skippedPermissionSets", "warnings"],
+      "additionalProperties": false
+    }
+  }
+}

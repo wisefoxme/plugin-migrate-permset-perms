@@ -8,9 +8,15 @@
         "fieldPermissions": {
           "type": "object",
           "properties": {
-            "inserted": { "type": "number" },
-            "updated": { "type": "number" },
-            "deleted": { "type": "number" }
+            "inserted": {
+              "type": "number"
+            },
+            "updated": {
+              "type": "number"
+            },
+            "deleted": {
+              "type": "number"
+            }
           },
           "required": ["inserted", "updated", "deleted"],
           "additionalProperties": false
@@ -18,9 +24,15 @@
         "objectPermissions": {
           "type": "object",
           "properties": {
-            "inserted": { "type": "number" },
-            "updated": { "type": "number" },
-            "deleted": { "type": "number" }
+            "inserted": {
+              "type": "number"
+            },
+            "updated": {
+              "type": "number"
+            },
+            "deleted": {
+              "type": "number"
+            }
           },
           "required": ["inserted", "updated", "deleted"],
           "additionalProperties": false
@@ -30,8 +42,12 @@
           "items": {
             "type": "object",
             "properties": {
-              "key": { "type": "string" },
-              "reason": { "type": "string" }
+              "key": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
             },
             "required": ["key", "reason"],
             "additionalProperties": false
@@ -39,7 +55,9 @@
         },
         "warnings": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": ["fieldPermissions", "objectPermissions", "skippedPermissionSets", "warnings"],

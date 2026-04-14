@@ -2,110 +2,68 @@
 
 [![NPM](https://img.shields.io/npm/v/@salesforce/plugin-migrate-permset-perms.svg?label=@salesforce/plugin-migrate-permset-perms)](https://www.npmjs.com/package/@salesforce/plugin-migrate-permset-perms) [![Downloads/week](https://img.shields.io/npm/dw/@salesforce/plugin-migrate-permset-perms.svg)](https://npmjs.org/package/@salesforce/plugin-migrate-permset-perms) [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://opensource.org/license/apache-2-0)
 
-## Using the template
-
-This repository provides a template for creating a plugin for the Salesforce CLI. To convert this template to a working plugin:
-
-1. Please get in touch with the Platform CLI team. We want to help you develop your plugin.
-2. Generate your plugin:
-
-   ```
-   sf plugins install dev
-   sf dev generate plugin
-
-   git init -b main
-   git add . && git commit -m "chore: initial commit"
-   ```
-
-3. Create your plugin's repo in the salesforcecli github org
-4. When you're ready, replace the contents of this README with the information you want.
-
-## Learn about `sf` plugins
-
-Salesforce CLI plugins are based on the [oclif plugin framework](https://oclif.io/docs/introduction). Read the [plugin developer guide](https://developer.salesforce.com/docs/atlas.en-us.sfdx_cli_plugins.meta/sfdx_cli_plugins/cli_plugins_architecture_sf_cli.htm) to learn about Salesforce CLI plugin development.
-
-This repository contains a lot of additional scripts and tools to help with general Salesforce node development and enforce coding standards. You should familiarize yourself with some of the [node developer packages](#tooling) used by Salesforce. There is also a default circleci config using the [release management orb](https://github.com/forcedotcom/npm-release-management-orb) standards.
-
-Additionally, there are some additional tests that the Salesforce CLI will enforce if this plugin is ever bundled with the CLI. These test are included by default under the `posttest` script and it is required to keep these tests active in your plugin if you plan to have it bundled.
-
-### Tooling
-
-- [@salesforce/core](https://github.com/forcedotcom/sfdx-core)
-- [@salesforce/kit](https://github.com/forcedotcom/kit)
-- [@salesforce/sf-plugins-core](https://github.com/salesforcecli/sf-plugins-core)
-- [@salesforce/ts-types](https://github.com/forcedotcom/ts-types)
-- [@salesforce/ts-sinon](https://github.com/forcedotcom/ts-sinon)
-- [@salesforce/dev-config](https://github.com/forcedotcom/dev-config)
-- [@salesforce/dev-scripts](https://github.com/forcedotcom/dev-scripts)
-
-# Everything past here is only a suggestion as to what should be in your specific plugin's description
-
-This plugin is bundled with the [Salesforce CLI](https://developer.salesforce.com/tools/sfdxcli). For more information on the CLI, read the [getting started guide](https://developer.salesforce.com/docs/atlas.en-us.sfdx_setup.meta/sfdx_setup/sfdx_setup_intro.htm).
-
-We always recommend using the latest version of these commands bundled with the CLI, however, you can install a specific version or tag if needed.
-
-## Install
-
-```bash
-sf plugins install @salesforce/plugin-migrate-permset-perms@x.y.z
-```
-
-## Issues
-
-Please report any issues at https://github.com/forcedotcom/cli/issues
-
-## Contributing
-
-1. Please read our [Code of Conduct](CODE_OF_CONDUCT.md)
-2. Create a new issue before starting your project so that we can keep track of
-   what you are trying to add/fix. That way, we can also offer suggestions or
-   let you know if there is already an effort in progress.
-3. Fork this repository.
-4. [Build the plugin locally](#build)
-5. Create a _topic_ branch in your fork. Note, this step is recommended but technically not required if contributing using a fork.
-6. Edit the code in your fork.
-7. Write appropriate tests for your changes. Try to achieve at least 95% code coverage on any new code. No pull request will be accepted without unit tests.
-8. Sign CLA (see [CLA](#cla) below).
-9. Send us a pull request when you are done. We'll review your code, suggest any needed changes, and merge it in.
-
-### CLA
-
-External contributors will be required to sign a Contributor's License
-Agreement. You can do so by going to https://cla.salesforce.com/sign-cla.
-
-### Build
-
-To build the plugin locally, make sure to have yarn installed and run the following commands:
-
-```bash
-# Clone the repository
-git clone git@github.com:salesforcecli/plugin-migrate-permset-perms
-
-# Install the dependencies and compile
-yarn && yarn build
-```
-
-To use your plugin, run using the local `./bin/dev` or `./bin/dev.cmd` file.
-
-```bash
-# Run using local run file.
-./bin/dev migrate permset copy --help
-```
-
-There should be no differences when running via the Salesforce CLI or using the local run file. However, it can be useful to link the plugin to do some additional testing or run your commands from anywhere on your machine.
-
-```bash
-# Link your plugin to the sf cli
-sf plugins link .
-# To verify
-sf plugins
-```
-
 ## Commands
 
 <!-- commands -->
 
-- [`sf migrate permset copy`](#sf-migrate-permset-copy)
+- [plugin-migrate-permset-perms](#plugin-migrate-permset-perms)
+  - [Commands](#commands)
+  - [`sf migrate permset assign`](#sf-migrate-permset-assign)
+  - [`sf migrate permset copy`](#sf-migrate-permset-copy)
+  - [Limitations](#limitations)
+  - [YAML schema example](#yaml-schema-example)
+    - [Salesforce API references](#salesforce-api-references)
+
+## `sf migrate permset assign`
+
+Create, update, or remove FieldPermissions (FLS read/edit) on one or more target orgs from a YAML specification.
+
+```
+USAGE
+  $ sf migrate permset assign -f <value> -t <value>... [--json] [--flags-dir <value>] [--include-profile-owned] [--strict]
+    [--api-version <value>]
+
+FLAGS
+  -f, --file=<value>           (required) Path to the YAML assign specification file.
+  -t, --target-org=<value>...  (required) Username or alias of an org to update (repeat for multiple targets).
+      --api-version=<value>    Override the api version used for api requests made by this command
+      --include-profile-owned  Include permission sets owned by profiles (IsOwnedByProfile = true).
+      --strict                 Fail if any object or field from the YAML is missing on the target org. When omitted,
+                               missing target fields/objects are skipped with warnings.
+
+GLOBAL FLAGS
+  --flags-dir=<value>  Import flag values from a directory.
+  --json               Format output as json.
+
+DESCRIPTION
+  Create, update, or remove FieldPermissions (FLS read/edit) on one or more target orgs from a YAML specification.
+
+  Reads a YAML file that defines **PermsetGroups** (named groups of permission set API names), an **Upsert** section
+  (grant read/edit via group references), and a **Remove** section (revoke read/edit). Each of Upsert and Remove is a
+  list of entries; each entry is either **Objects** (nested object and field names) or **Fields** (full `Object.Field`
+  API names).
+
+  Preflight validation uses the Tooling API (`EntityDefinition`, `FieldDefinition`) on each target org. By default,
+  objects or fields missing on a target are skipped with warnings. Use **--strict** to fail instead.
+
+  **Upsert** merges grants onto the current org state (OR for read/edit). Granting edit forces read on for that row.
+  **Remove** is applied after Upsert on the merged state: revoking read also clears edit. If both read and edit end up
+  false, the FieldPermissions row is deleted.
+
+  By default, only permission sets with `IsOwnedByProfile = false` are considered. Use **--include-profile-owned** to
+  include profile-owned (shadow) permission sets.
+
+EXAMPLES
+  Apply `spec.yaml` to two orgs:
+
+    $ sf migrate permset assign --file spec.yaml -t sandbox -t prod
+
+  Strict validation and include profile-owned permission sets:
+
+    $ sf migrate permset assign -f ./perms/spec.yaml -t myorg --strict --include-profile-owned
+```
+
+_See code: [src/commands/migrate/permset/assign.ts](https://github.com/wisefox/plugin-migrate-permset-perms/blob/v1.0.0/src/commands/migrate/permset/assign.ts)_
 
 ## `sf migrate permset copy`
 
@@ -114,15 +72,18 @@ Copy FieldPermissions and/or ObjectPermissions from a source org to a target org
 ```
 USAGE
   $ sf migrate permset copy -s <value> -t <value> -p <value> [--json] [--flags-dir <value>] [--include-profile-owned]
-    [--api-version <value>]
+    [--strict] [--api-version <value>]
 
 FLAGS
-  -p, --perms=<value>          (required) Comma-separated list: object API name for object-level permissions only, or
-                               Object.Field / Object:Field for field-level (FLS) permissions only.
+  -p, --perms=<value>          (required) Comma-separated list: object API name for object-level permissions only;
+                               Object.Field or Object:Field for one field; Object._ or Object:_ for all FLS-enabled
+                               fields on that object (expanded using Tooling FieldDefinition on the source org).
   -s, --source-org=<value>     (required) Username or alias of the org to read permissions from.
   -t, --target-org=<value>     (required) Username or alias of the org to update.
       --api-version=<value>    Override the api version used for api requests made by this command
       --include-profile-owned  Include permission sets owned by profiles (IsOwnedByProfile = true).
+      --strict                 Fail if any object or field from --perms is missing on the target org. When omitted,
+                               missing target fields/objects are skipped with warnings.
 
 GLOBAL FLAGS
   --flags-dir=<value>  Import flag values from a directory.
@@ -138,29 +99,45 @@ DESCRIPTION
   - **Field** (`Object.Field` or `Object:Field`, e.g. `Account.Name`) — syncs **FieldPermissions** for that field.
   Object-level permissions for that object are also synced for permission sets that have source field rows (narrow
   scope).
+  - **All fields on an object** (`Object.*` or `Object:*`) — expands to every field on that object that is
+  **FLS-enabled** in metadata (Tooling **FieldDefinition** / `IsFlsEnabled` on the **source** org), then syncs
+  FieldPermissions like individual field tokens. Wildcard expansion uses the Tooling API so the list does not depend on
+  the user’s field visibility.
 
-  You may mix tokens in one command (e.g. `Account,Contact.Email`).
+  You may mix tokens in one command (e.g. `Account,Contact.Email` or `Contact.*`).
 
   Queries FieldPermissions and ObjectPermissions on the source and target orgs as needed, matches permission sets by API
   name (PermissionSet.Name) and NamespacePrefix, computes the diff (source is the source of truth), then applies
   inserts, updates, and deletes on the target.
 
+  Wildcard expansion and preflight validation use the **Tooling API** (`FieldDefinition`, `EntityDefinition`) so object
+  and field names come from org metadata; the running user must have Tooling access (e.g. View Setup and Configuration),
+  not only FLS on the migrated fields.
+
   By default, only permission sets with IsOwnedByProfile = false are considered. Use --include-profile-owned to include
   profile-owned (shadow) permission sets.
+
+  By default, fields (and objects) that are not present on the **target** org are **skipped** with a warning so the rest
+  of the migration still runs. Use **--strict** to fail the command instead when anything in `--perms` is missing on the
+  target.
 
 EXAMPLES
   Copy FLS for two fields between aliases `org1` and `org2`:
 
     $ sf migrate permset copy --source-org org1 --target-org org2 --perms \
-      "Account.My_Field__c,Custom_Object__c.Other__c"
+      "Account.My_Field**c,Custom_Object**c.Other\_\_c"
 
   Object-level permissions for Account only, plus one field on Contact:
 
-    $ sf migrate permset copy -s org1 -t org2 --perms "Account,Contact:Email__c"
+    $ sf migrate permset copy -s org1 -t org2 --perms "Account,Contact:Email\_\_c"
 
   Use colon separators and include profile-owned permission sets:
 
-    $ sf migrate permset copy -s org1 -t org2 --perms "Object__c:Field__c" --include-profile-owned
+    $ sf migrate permset copy -s org1 -t org2 --perms "Object**c:Field**c" --include-profile-owned
+
+  Sync all permissionable Contact fields (wildcard):
+
+    $ sf migrate permset copy -s org1 -t org2 --perms "Contact.\*"
 ```
 
 _See code: [src/commands/migrate/permset/copy.ts](https://github.com/wisefox/plugin-migrate-permset-perms/blob/v1.0.0/src/commands/migrate/permset/copy.ts)_
@@ -176,6 +153,73 @@ _See code: [src/commands/migrate/permset/copy.ts](https://github.com/wisefox/plu
   - **`Object.*` (or `Object:*`)** expands to fields on that object where Tooling **FieldDefinition** reports **IsFlsEnabled** (same idea as “permissionable” in describe). The field list is resolved on the **source** org via the Tooling API (metadata, not the user’s FLS visibility). By default, fields (or whole objects) that are missing on the **target** are **skipped** with a warning; use **`--strict`** to fail instead if anything in `--perms` is absent on the target.
 - Schema checks use the **Tooling API** (`FieldDefinition`, `EntityDefinition`). The integration user needs access to Tooling (e.g. **View Setup and Configuration** or equivalent), not only FLS on the fields being migrated. `FieldDefinition` SOQL filters use the `EntityDefinition` relationship in the `WHERE` clause (not only `FROM FieldDefinition`).
 - **Field sync** only considers `FieldPermissions` rows whose **`SobjectType`** matches an object from `--perms` (e.g. `Contact.*` ignores unrelated rows such as other entities that can appear in broad queries). That avoids diffing or deleting FLS for objects you did not request.
+
+## YAML schema example
+
+```yaml
+# define the groups of permission sets that we will grant permissions to
+PermsetGroups:
+  - name: 'Group 1'
+    permsets: [set1, set2, setN]
+  - name: 'Group 2'
+    permsets: [set1, set2, setN]
+
+# "Upsert" contains the permissions the command will create or update
+Upsert:
+  # objects that we will grant permissions to
+  - Objects:
+      - name: 'Object'
+        perms:
+          - type: read
+            permsets: ['Group 1', 'Group 2']
+          - type: edit
+            permsets: ['Group 1']
+
+  # fields that we will grant permissions to
+  - Fields:
+      - name: 'Object.Field'
+        perms:
+          - type: read
+            permsets: ['Group 1', 'Group 2']
+          - type: edit
+            permsets: ['Group 1']
+
+  # The above literally means:
+  # For these objects, grant read permission to Group 1 and Group 2, where
+  # "read" is granted to permission sets in group "Group 1" and "Group 2"
+  # and "edit" is granted to permission sets in group "Group 1"
+  # For the field "Field" on the object "Object", grant read permission to
+  # groups "Group 1" and "Group 2", where "read" is granted to permission sets
+  # in group "Group 1" and "edit" is granted to permission sets in group "Group
+  # 1"
+
+# "Remove" contains the permissions the command will remove
+Remove:
+  - Objects:
+      - name: 'Object'
+        perms:
+          - type: read
+            permsets: ['Group 1', 'Group 2']
+          - type: edit
+            permsets: ['Group 1']
+
+  - Fields:
+      - name: 'Object.Field'
+        perms:
+          - type: read
+            permsets: ['Group 1', 'Group 2']
+          - type: edit
+            permsets: ['Group 1']
+
+  # The above literally means:
+  # For these objects, revoke read permission from Group 1 and Group 2, where
+  # "read" is revoked from permission sets in group "Group 1" and "Group 2"
+  # and "edit" is revoked from permission sets in group "Group 1"
+  # For the field "Field" on the object "Object", revoke read permission from
+  # groups "Group 1" and "Group 2", where "read" is revoked from permission sets
+  # in group "Group 1" and "edit" is revoked from permission sets in group "Group
+  # 1"
+```
 
 ### Salesforce API references
 

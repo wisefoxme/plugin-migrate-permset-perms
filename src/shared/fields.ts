@@ -33,7 +33,7 @@ export type FieldWildcardSpec = {
 export type PermSpec = ObjectPermSpec | FieldPermSpec | FieldWildcardSpec;
 
 /** Split one token on the first `.` or `:` (whichever appears first if both exist). Returns null if neither. */
-function firstObjectFieldSeparator(token: string): number {
+export function firstObjectFieldSeparator(token: string): number {
   const colon = token.indexOf(':');
   const dot = token.indexOf('.');
   if (colon >= 0 && dot >= 0) {
