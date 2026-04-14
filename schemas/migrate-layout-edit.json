@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$ref": "#/definitions/MigrateLayoutEditResult",
+  "definitions": {
+    "MigrateLayoutEditResult": {
+      "type": "object",
+      "properties": {
+        "targetOrg": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        },
+        "layoutsProcessed": {
+          "type": "number"
+        },
+        "layoutsModified": {
+          "type": "number"
+        },
+        "layoutsSkipped": {
+          "type": "number"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deployId": {
+          "type": "string"
+        }
+      },
+      "required": ["targetOrg", "username", "layoutsProcessed", "layoutsModified", "layoutsSkipped", "warnings"],
+      "additionalProperties": false
+    }
+  }
+}

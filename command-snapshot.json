@@ -1,6 +1,27 @@
 [
   {
     "alias": [],
+    "command": "migrate:layout:edit",
+    "flagAliases": [],
+    "flagChars": ["f", "t"],
+    "flags": [
+      "api-version",
+      "at-bottom-of",
+      "at-top-of",
+      "field",
+      "file",
+      "flags-dir",
+      "json",
+      "layouts",
+      "read-only",
+      "remove",
+      "required",
+      "target-org"
+    ],
+    "plugin": "@salesforce/plugin-migrate-permset-perms"
+  },
+  {
+    "alias": [],
     "command": "migrate:permset:assign",
     "flagAliases": [],
     "flagChars": ["f", "t"],

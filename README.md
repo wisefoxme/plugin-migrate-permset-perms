@@ -6,13 +6,70 @@
 
 <!-- commands -->
 
-- [plugin-migrate-permset-perms](#plugin-migrate-permset-perms)
-  - [Commands](#commands)
-  - [`sf migrate permset assign`](#sf-migrate-permset-assign)
-  - [`sf migrate permset copy`](#sf-migrate-permset-copy)
-  - [Limitations](#limitations)
-  - [YAML schema example](#yaml-schema-example)
-    - [Salesforce API references](#salesforce-api-references)
+- [`sf migrate layout edit`](#sf-migrate-layout-edit)
+- [`sf migrate permset assign`](#sf-migrate-permset-assign)
+- [`sf migrate permset copy`](#sf-migrate-permset-copy)
+
+## `sf migrate layout edit`
+
+Add, move, or remove fields on page layouts using a YAML file or single-operation flags.
+
+```
+USAGE
+  $ sf migrate layout edit -t <value> [--json] [--flags-dir <value>] [-f <value>] [--field <value>] [--remove]
+    [--at-top-of <value>] [--at-bottom-of <value>] [--layouts <value>...] [--read-only] [--required] [--api-version
+    <value>]
+
+FLAGS
+  -f, --file=<value>          Path to a YAML layout edit specification (`upsert` / `remove`).
+  -t, --target-org=<value>    (required) Username or alias of the org to retrieve from and deploy to.
+      --api-version=<value>   Override the api version used for api requests made by this command
+      --at-bottom-of=<value>  Place the field immediately below this existing `Object.Field` (single-operation mode).
+      --at-top-of=<value>     Place the field immediately above this existing `Object.Field` (single-operation mode).
+      --field=<value>         Field API name as `Object.Field` (single-operation mode; not used with `--file`).
+      --layouts=<value>...    Limit to these layout FullName values (repeat flag or use multiple times). Default: all
+                              layouts for the object.
+      --[no-]read-only        Set layout item behavior to Readonly (upsert / single-operation upsert only).
+      --remove                Remove this field from the selected layouts (single-operation mode). Cannot be combined
+                              with `--at-top-of` / `--at-bottom-of`.
+      --[no-]required         Set layout item behavior to Required (upsert / single-operation upsert only).
+
+GLOBAL FLAGS
+  --flags-dir=<value>  Import flag values from a directory.
+  --json               Format output as json.
+
+DESCRIPTION
+  Add, move, or remove fields on page layouts using a YAML file or single-operation flags.
+
+  Lists layouts **only** via the **Tooling API** (no Metadata `listMetadata` fallback). First resolve
+  **`Layout.TableEnumOrId`** with `SELECT DurableId FROM EntityDefinition WHERE QualifiedApiName = '<ObjectApiName>'` —
+  for **standard** objects `DurableId` is the same as the API name (e.g. `Account`); for **custom** objects it is the
+  entity id (e.g. `01I…`). Then `SELECT Id, Name FROM Layout WHERE TableEnumOrId = '<DurableId>'`. Layout metadata
+  **FullName** values are built as `<ObjectApiName>-<Name>` (Tooling cannot return `FullName` when multiple layout rows
+  match in one query). Failures: unknown object (`UnknownObjectApiName`), Tooling errors (`LayoutListError`), or no
+  layouts (`NoLayoutsForObject`). Retrieves **Layout** metadata with `@salesforce/source-deploy-retrieve` into a
+  temporary directory, edits `layoutSections` XML, then deploys when something changed.
+
+  If a **reference field** for placement is not on a layout, that layout is skipped with a **warning** (no deploy for
+  that file).
+
+  Detail **layoutSections** only; related lists and other regions are not searched for the reference.
+
+EXAMPLES
+  YAML specification:
+
+    $ sf migrate layout edit -f layouts.yaml -t myorg
+
+  Place `Contact.Custom__c` immediately below `Contact.Email` on all Contact layouts:
+
+    $ sf migrate layout edit -t myorg --field Contact.Custom__c --at-bottom-of Contact.Email
+
+  Remove a field from named layouts only:
+
+    $ sf migrate layout edit -t myorg --field Contact.Custom__c --remove --layouts "Contact-Contact Layout"
+```
+
+_See code: [src/commands/migrate/layout/edit.ts](https://github.com/wisefox/plugin-migrate-permset-perms/blob/v1.0.0/src/commands/migrate/layout/edit.ts)_
 
 ## `sf migrate permset assign`
 
@@ -153,6 +210,8 @@ _See code: [src/commands/migrate/permset/copy.ts](https://github.com/wisefox/plu
   - **`Object.*` (or `Object:*`)** expands to fields on that object where Tooling **FieldDefinition** reports **IsFlsEnabled** (same idea as “permissionable” in describe). The field list is resolved on the **source** org via the Tooling API (metadata, not the user’s FLS visibility). By default, fields (or whole objects) that are missing on the **target** are **skipped** with a warning; use **`--strict`** to fail instead if anything in `--perms` is absent on the target.
 - Schema checks use the **Tooling API** (`FieldDefinition`, `EntityDefinition`). The integration user needs access to Tooling (e.g. **View Setup and Configuration** or equivalent), not only FLS on the fields being migrated. `FieldDefinition` SOQL filters use the `EntityDefinition` relationship in the `WHERE` clause (not only `FROM FieldDefinition`).
 - **Field sync** only considers `FieldPermissions` rows whose **`SobjectType`** matches an object from `--perms` (e.g. `Contact.*` ignores unrelated rows such as other entities that can appear in broad queries). That avoids diffing or deleting FLS for objects you did not request.
+- **`sf migrate layout edit`** retrieves and deploys **Layout** metadata via `@salesforce/source-deploy-retrieve` into a **temp directory** (no local DX project required). Layout listing is **Tooling-only** (no Metadata `listMetadata` fallback). It resolves **`Layout.TableEnumOrId`** via `SELECT DurableId FROM EntityDefinition WHERE QualifiedApiName = '<apiName>'` — for **standard** objects `DurableId` matches the API name; for **custom** objects it is the entity id (e.g. `01I…`). Then `SELECT Id, Name FROM Layout WHERE TableEnumOrId = '<DurableId>'`; metadata FullName values are `<apiName>-<Name>` (Tooling returns **MALFORMED_QUERY** if `FullName` is selected when more than one layout row is returned). After deploy, you can confirm field order with `node scripts/verify-layout-field-position.mjs` (after `yarn compile`) on a retrieved `.layout-meta.xml`. Placement looks for the **reference field** only under **detail** `layoutSections` → `layoutColumns` → `layoutItems`. If the reference is missing, that layout is skipped with a **warning** and is not deployed. The plugin build enables **`skipLibCheck`** so third-party packages (including SDR) type-check without pulling their JSON typings into the project compile.
+- **Layout deploy errors** (`LayoutDeployError`) include **component-level** messages from the Metadata API when present (many orgs return `status: Failed` with a blank `errorMessage`, while the real text is under **`details.componentFailures`**). The message includes the **Deploy Id** so you can match it in **Setup → Deployment Status**. If you move a standard **Name** field and set **`--read-only`**, the deploy may be rejected—retry without **`--read-only`** if the failure mentions name or editability.
 
 ## YAML schema example
 

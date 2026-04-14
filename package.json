@@ -9,6 +9,8 @@
     "@salesforce/core": "^8.28.1",
     "@salesforce/kit": "^3.2.6",
     "@salesforce/sf-plugins-core": "^12",
+    "@salesforce/source-deploy-retrieve": "^12.32.7",
+    "fast-xml-parser": "^5.5.12",
     "yaml": "^2.6.0"
   },
   "devDependencies": {
@@ -58,6 +60,9 @@
       },
       "migrate permset": {
         "description": "Assign or copy permission set field (and object) permissions across orgs."
+      },
+      "migrate layout": {
+        "description": "Edit page layout field placement and removal via YAML or CLI flags."
       }
     },
     "flexibleTaxonomy": true
