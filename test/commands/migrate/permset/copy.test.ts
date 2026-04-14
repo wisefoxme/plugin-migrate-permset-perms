@@ -7,5 +7,6 @@ describe('migrate permset copy', () => {
     expect(MigratePermsetCopy.flags).to.have.property('perms');
     expect(MigratePermsetCopy.flags).to.have.property('source-org');
     expect(MigratePermsetCopy.flags).to.have.property('target-org');
+    expect(MigratePermsetCopy.flags).to.have.property('strict');
   });
 });

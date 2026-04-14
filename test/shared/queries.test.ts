@@ -1,5 +1,12 @@
 import { expect } from 'chai';
-import { chunkArray, escapeSoqlString, indexPermissionSetsByKey } from '../../src/shared/queries.js';
+import {
+  chunkArray,
+  escapeSoqlString,
+  getSObjectRecordId,
+  indexPermissionSetsByKey,
+  isValidSalesforceId,
+  sanitizeIdsForDelete,
+} from '../../src/shared/queries.js';
 
 describe('escapeSoqlString', () => {
   it('escapes quotes and backslashes', () => {
@@ -25,5 +32,29 @@ describe('indexPermissionSetsByKey', () => {
     ]);
     expect(m.get('|A')?.Id).to.equal('1');
     expect(m.get('ns|B')?.Id).to.equal('2');
+  });
+});
+
+describe('getSObjectRecordId', () => {
+  it('reads Id or id', () => {
+    expect(getSObjectRecordId({ Id: '001xx000003DGbQAAW' })).to.equal('001xx000003DGbQAAW');
+    expect(getSObjectRecordId({ id: '001xx000003DGbQAAW' })).to.equal('001xx000003DGbQAAW');
+    expect(getSObjectRecordId({})).to.equal(undefined);
+  });
+});
+
+describe('sanitizeIdsForDelete', () => {
+  it('drops invalid or duplicate ids', () => {
+    expect(
+      sanitizeIdsForDelete(['001xx000003DGbQAAW', '', undefined, '001xx000003DGbQAAW', 'not-an-id'])
+    ).to.deep.equal(['001xx000003DGbQAAW']);
+  });
+});
+
+describe('isValidSalesforceId', () => {
+  it('accepts 15- and 18-char ids', () => {
+    expect(isValidSalesforceId('001xx000003DGbQ')).to.equal(true);
+    expect(isValidSalesforceId('001xx000003DGbQAAW')).to.equal(true);
+    expect(isValidSalesforceId('')).to.equal(false);
   });
 });

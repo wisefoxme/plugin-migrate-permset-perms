@@ -13,6 +13,35 @@ export function escapeSoqlString(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
+/**
+ * Primary key from a REST query row. Some clients surface `Id` or `id` (casing differs).
+ */
+export function getSObjectRecordId(row: Record<string, unknown>): string | undefined {
+  const v = row.Id ?? row.id;
+  return typeof v === 'string' && v.trim().length > 0 ? v.trim() : undefined;
+}
+
+/** True if the value looks like a 15- or 18-character Salesforce record Id. */
+export function isValidSalesforceId(value: string | undefined | null): value is string {
+  return typeof value === 'string' && /^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$/.test(value);
+}
+
+/**
+ * Composite DELETE `.../composite/sobjects?ids=` breaks on empty segments or invalid tokens; dedupe as well.
+ */
+export function sanitizeIdsForDelete(ids: ReadonlyArray<string | undefined>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of ids) {
+    if (!isValidSalesforceId(id) || seen.has(id)) {
+      continue;
+    }
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
 /** Split an array into fixed-size chunks (used for SOQL `IN` clause batching). */
 export function chunkArray<T>(items: T[], size: number): T[][] {
   const out: T[][] = [];
@@ -24,7 +53,9 @@ export function chunkArray<T>(items: T[], size: number): T[][] {
 
 /** Shape returned from FieldPermissions queries (relationship fields optional if not selected). */
 export type FieldPermissionRecord = {
-  Id: string;
+  Id?: string;
+  /** Some REST clients return lowercase `id` instead of `Id`. */
+  id?: string;
   ParentId: string;
   SobjectType: string;
   Field: string;
@@ -35,7 +66,8 @@ export type FieldPermissionRecord = {
 
 /** ObjectPermissions row; boolean fields depend on `objectPermissionSelectFields`. */
 export type ObjectPermissionRecord = Record<string, boolean | string | null | undefined> & {
-  Id: string;
+  Id?: string;
+  id?: string;
   ParentId: string;
   SobjectType: string;
   /** Present when Parent relationship is queried (discovery / matching permission set keys). */
@@ -164,7 +196,8 @@ export async function queryObjectPermissionsForSobjectTypesDiscovery(
 }
 
 export type PermissionSetRow = {
-  Id: string;
+  Id?: string;
+  id?: string;
   /** Permission set API name (`PermissionSet.Name`, not DeveloperName). */
   Name: string;
   NamespacePrefix: string | null;

@@ -26,6 +26,18 @@ describe('parsePerms', () => {
     expect(uniqueObjectNamesFromPerms(specs).sort()).to.deep.equal(['Account', 'Contact']);
   });
 
+  it('parses field wildcard Object.* and Object:*', () => {
+    const dot = parsePerms('Contact.*');
+    expect(dot).to.have.length(1);
+    expect(dot[0].kind).to.equal('fieldWildcard');
+    if (dot[0].kind === 'fieldWildcard') {
+      expect(dot[0].objectApiName).to.equal('Contact');
+      expect(dot[0].canonical).to.equal('Contact.*');
+    }
+    const colon = parsePerms('Contact:*');
+    expect(colon[0].kind).to.equal('fieldWildcard');
+  });
+
   it('treats a single token without separator as an object API name', () => {
     const specs = parsePerms('no_separator');
     expect(objectOnlySpecs(specs)).to.have.length(1);

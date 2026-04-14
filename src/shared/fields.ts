@@ -19,7 +19,18 @@ export type FieldPermSpec = {
   canonicalField: string;
 };
 
-export type PermSpec = ObjectPermSpec | FieldPermSpec;
+/**
+ * Expands to one FieldPermSpec per permissionable field on the object (Tooling FieldDefinition on the source org).
+ * Parse `Object.*` or `Object:*`.
+ */
+export type FieldWildcardSpec = {
+  kind: 'fieldWildcard';
+  objectApiName: string;
+  /** e.g. `Contact.*` */
+  canonical: string;
+};
+
+export type PermSpec = ObjectPermSpec | FieldPermSpec | FieldWildcardSpec;
 
 /** Split one token on the first `.` or `:` (whichever appears first if both exist). Returns null if neither. */
 function firstObjectFieldSeparator(token: string): number {
@@ -32,8 +43,8 @@ function firstObjectFieldSeparator(token: string): number {
 }
 
 /**
- * Comma-separated tokens: `Account` (object perms only), or `Object.Field` / `Object:Field` (field perms only).
- * Deduped by canonical string per token kind.
+ * Comma-separated tokens: `Account` (object perms only), `Object.*` (all permissionable fields), or
+ * `Object.Field` / `Object:Field` (single field). Deduped by canonical string per token kind.
  */
 export function parsePerms(raw: string): PermSpec[] {
   const parts = raw
@@ -59,6 +70,13 @@ export function parsePerms(raw: string): PermSpec[] {
     if (!objectApiName || !fieldApiName) {
       throw new Error(`Invalid permission token "${p}": expected Object.Field or Object:Field`);
     }
+    if (fieldApiName === '*') {
+      const canonical = `${objectApiName}.*`;
+      if (!byCanon.has(canonical)) {
+        byCanon.set(canonical, { kind: 'fieldWildcard', objectApiName, canonical });
+      }
+      continue;
+    }
     const canonicalField = `${objectApiName}.${fieldApiName}`;
     if (!byCanon.has(canonicalField)) {
       byCanon.set(canonicalField, { kind: 'field', objectApiName, fieldApiName, canonicalField });
@@ -67,7 +85,7 @@ export function parsePerms(raw: string): PermSpec[] {
   return [...byCanon.values()];
 }
 
-/** Distinct object API names from all permission specs (field + object-only). */
+/** Distinct object API names from all permission specs (field, wildcard, and object-only). */
 export function uniqueObjectNamesFromPerms(specs: PermSpec[]): string[] {
   return [...new Set(specs.map((s) => s.objectApiName))];
 }

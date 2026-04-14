@@ -4,8 +4,10 @@
 
 import { Messages, Org, SfError } from '@salesforce/core';
 import { SfCommand, Flags } from '@salesforce/sf-plugins-core';
+import { expandPermWildcards } from '../../../shared/expandPermWildcards.js';
 import { parsePerms } from '../../../shared/fields.js';
 import { validatePermMetadata } from '../../../shared/metadata.js';
+import type { FieldNameCache } from '../../../shared/toolingSchema.js';
 import { syncPermissionSets, type SyncResult } from '../../../shared/syncPermissions.js';
 
 Messages.importMessagesDirectoryFromMetaUrl(import.meta.url);
@@ -36,13 +38,16 @@ export default class MigratePermsetCopy extends SfCommand<SyncResult> {
     'include-profile-owned': Flags.boolean({
       summary: messages.getMessage('flags.include-profile-owned.summary'),
     }),
+    strict: Flags.boolean({
+      summary: messages.getMessage('flags.strict.summary'),
+    }),
     'api-version': Flags.orgApiVersion(),
   };
 
   public async run(): Promise<SyncResult> {
     const { flags } = await this.parse(MigratePermsetCopy);
 
-    // 1) Parse --perms; 2) resolve orgs; 3) describe metadata; 4) sync on target.
+    // 1) Parse --perms; 2) resolve orgs; 3) Tooling schema validation; 4) sync on target.
     let specs;
     try {
       specs = parsePerms(flags.perms);
@@ -66,12 +71,35 @@ export default class MigratePermsetCopy extends SfCommand<SyncResult> {
     const source = sourceOrg.getConnection(flags['api-version']);
     const target = targetOrg.getConnection(flags['api-version']);
 
-    const { warnings: metaWarnings } = await validatePermMetadata(source, target, specs);
+    const sourceFieldCache: FieldNameCache = new Map();
+    const targetFieldCache: FieldNameCache = new Map();
 
-    this.log(messages.getMessage('info.start', [String(specs.length)]));
+    let expanded;
+    try {
+      expanded = await expandPermWildcards(source, specs, sourceFieldCache);
+    } catch (e) {
+      const err = e instanceof Error ? e : new Error(String(e));
+      throw new SfError(err.message, 'WildcardExpandError');
+    }
+
+    if (expanded.length === 0) {
+      throw messages.createError('errors.EmptyPerms');
+    }
+
+    const { warnings: metaWarnings, specs: validatedSpecs } = await validatePermMetadata(source, target, expanded, {
+      sourceFieldCache,
+      targetFieldCache,
+      strict: Boolean(flags.strict),
+    });
+
+    if (validatedSpecs.length === 0) {
+      throw messages.createError('errors.NoSpecsRemain');
+    }
+
+    this.log(messages.getMessage('info.start', [String(validatedSpecs.length)]));
 
     const profileOwned = Boolean(flags['include-profile-owned']);
-    const result = await syncPermissionSets(source, target, specs, profileOwned, metaWarnings);
+    const result = await syncPermissionSets(source, target, validatedSpecs, profileOwned, metaWarnings);
 
     if (result.skippedPermissionSets.length > 0) {
       this.warn(messages.getMessage('info.skippedPs', [String(result.skippedPermissionSets.length)]));
