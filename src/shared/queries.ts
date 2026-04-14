@@ -1,12 +1,19 @@
 /* eslint-disable no-await-in-loop -- SOQL runs in sequential chunks for IN-clause limits */
 
+/**
+ * SOQL helpers for FieldPermissions, ObjectPermissions, and PermissionSet.
+ * Chunks IN lists to stay within governor-friendly query sizes.
+ */
+
 import type { Connection } from '@salesforce/core';
 import { permissionSetKey } from './permissionSetKeys.js';
 
+/** Escape single quotes and backslashes for SOQL string literals. */
 export function escapeSoqlString(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
+/** Split an array into fixed-size chunks (used for SOQL `IN` clause batching). */
 export function chunkArray<T>(items: T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) {
@@ -15,6 +22,7 @@ export function chunkArray<T>(items: T[], size: number): T[][] {
   return out;
 }
 
+/** Shape returned from FieldPermissions queries (relationship fields optional if not selected). */
 export type FieldPermissionRecord = {
   Id: string;
   ParentId: string;
@@ -25,10 +33,13 @@ export type FieldPermissionRecord = {
   Parent?: { Name?: string; NamespacePrefix?: string | null };
 };
 
+/** ObjectPermissions row; boolean fields depend on `objectPermissionSelectFields`. */
 export type ObjectPermissionRecord = Record<string, boolean | string | null | undefined> & {
   Id: string;
   ParentId: string;
   SobjectType: string;
+  /** Present when Parent relationship is queried (discovery / matching permission set keys). */
+  Parent?: { Name?: string; NamespacePrefix?: string | null };
 };
 
 const FIELD_PERM_SELECT = [
@@ -42,6 +53,10 @@ const FIELD_PERM_SELECT = [
   'Parent.NamespacePrefix',
 ].join(', ');
 
+/**
+ * All FieldPermissions rows for the given `Field` values (e.g. `Account.Name`), any parent permission set.
+ * Used to discover which permission sets touch these fields on an org.
+ */
 export async function queryFieldPermissionsForFields(
   conn: Connection,
   canonicalFields: string[],
@@ -61,6 +76,9 @@ export async function queryFieldPermissionsForFields(
   return out;
 }
 
+/**
+ * FieldPermissions for specific permission set parent Ids and field API names (narrow query for diff).
+ */
 export async function queryFieldPermissionsForParentsAndFields(
   conn: Connection,
   parentIds: string[],
@@ -84,11 +102,13 @@ export async function queryFieldPermissionsForParentsAndFields(
   return out;
 }
 
+/** Build SELECT list for ObjectPermissions including dynamic boolean column names. */
 export function objectPermissionSelectFields(booleanFields: readonly string[]): string {
   const base = ['Id', 'ParentId', 'SobjectType', ...booleanFields];
   return [...new Set(base)].join(', ');
 }
 
+/** ObjectPermissions for given parents and object API names. */
 export async function queryObjectPermissions(
   conn: Connection,
   parentIds: string[],
@@ -114,6 +134,35 @@ export async function queryObjectPermissions(
   return out;
 }
 
+const OBJECT_PERM_DISCOVERY_SELECT = (booleanFields: readonly string[]): string =>
+  ['Id', 'ParentId', 'SobjectType', 'Parent.Name', 'Parent.NamespacePrefix', ...booleanFields]
+    .filter((x, i, a) => a.indexOf(x) === i)
+    .join(', ');
+
+/**
+ * ObjectPermissions for given SobjectTypes (any parent), used to discover permission sets for `--perms` object-only tokens.
+ */
+export async function queryObjectPermissionsForSobjectTypesDiscovery(
+  conn: Connection,
+  sobjectTypes: string[],
+  booleanFields: readonly string[],
+  profileOwned: boolean
+): Promise<ObjectPermissionRecord[]> {
+  if (sobjectTypes.length === 0) {
+    return [];
+  }
+  const selectList = OBJECT_PERM_DISCOVERY_SELECT(booleanFields);
+  const parentClause = profileOwned ? '' : 'Parent.IsOwnedByProfile = false AND ';
+  const out: ObjectPermissionRecord[] = [];
+  for (const typeChunk of chunkArray(sobjectTypes, 50)) {
+    const typeIn = typeChunk.map((t) => `'${escapeSoqlString(t)}'`).join(', ');
+    const soql = `SELECT ${selectList} FROM ObjectPermissions WHERE ${parentClause}SobjectType IN (${typeIn})`;
+    const res = await conn.autoFetchQuery(soql);
+    out.push(...(res.records as unknown as ObjectPermissionRecord[]));
+  }
+  return out;
+}
+
 export type PermissionSetRow = {
   Id: string;
   /** Permission set API name (`PermissionSet.Name`, not DeveloperName). */
@@ -121,6 +170,9 @@ export type PermissionSetRow = {
   NamespacePrefix: string | null;
 };
 
+/**
+ * PermissionSet rows by API name (`Name`). Despite the name, SOQL uses `PermissionSet.Name`, not DeveloperName.
+ */
 export async function queryPermissionSetsByDeveloperNames(
   conn: Connection,
   developerNames: string[],
@@ -140,6 +192,7 @@ export async function queryPermissionSetsByDeveloperNames(
   return out;
 }
 
+/** Index permission sets by `permissionSetKey(namespace, Name)` for cross-org matching. */
 export function indexPermissionSetsByKey(rows: PermissionSetRow[]): Map<string, PermissionSetRow> {
   const m = new Map<string, PermissionSetRow>();
   for (const r of rows) {

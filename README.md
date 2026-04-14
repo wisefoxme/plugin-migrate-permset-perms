@@ -109,15 +109,16 @@ sf plugins
 
 ## `sf migrate permset copy`
 
-Copy FieldPermissions and ObjectPermissions for selected fields from a source org to a target org for matching permission sets.
+Copy FieldPermissions and/or ObjectPermissions from a source org to a target org for matching permission sets.
 
 ```
 USAGE
-  $ sf migrate permset copy -s <value> -t <value> -f <value> [--json] [--flags-dir <value>] [--include-profile-owned]
+  $ sf migrate permset copy -s <value> -t <value> -p <value> [--json] [--flags-dir <value>] [--include-profile-owned]
     [--api-version <value>]
 
 FLAGS
-  -f, --fields=<value>         (required) Comma-separated list of field API names as Object.Field or Object:Field.
+  -p, --perms=<value>          (required) Comma-separated list: object API name for object-level permissions only, or
+                               Object.Field / Object:Field for field-level (FLS) permissions only.
   -s, --source-org=<value>     (required) Username or alias of the org to read permissions from.
   -t, --target-org=<value>     (required) Username or alias of the org to update.
       --api-version=<value>    Override the api version used for api requests made by this command
@@ -128,27 +129,38 @@ GLOBAL FLAGS
   --json               Format output as json.
 
 DESCRIPTION
-  Copy FieldPermissions and ObjectPermissions for selected fields from a source org to a target org for matching
-  permission sets.
+  Copy FieldPermissions and/or ObjectPermissions from a source org to a target org for matching permission sets.
 
-  Queries FieldPermissions and ObjectPermissions on the source and target orgs for the given Object.Field pairs, matches
-  permission sets by API name (`PermissionSet.Name`) and NamespacePrefix, computes the diff (source is the source of truth), then applies
+  Provide one or more permission targets with `--perms`:
+
+  - **Object only** (e.g. `Account`) — syncs **ObjectPermissions** for that object (create/read/edit/delete, etc.). Does
+  not read FieldPermissions for that token.
+  - **Field** (`Object.Field` or `Object:Field`, e.g. `Account.Name`) — syncs **FieldPermissions** for that field.
+  Object-level permissions for that object are also synced for permission sets that have source field rows (narrow
+  scope).
+
+  You may mix tokens in one command (e.g. `Account,Contact.Email`).
+
+  Queries FieldPermissions and ObjectPermissions on the source and target orgs as needed, matches permission sets by API
+  name (PermissionSet.Name) and NamespacePrefix, computes the diff (source is the source of truth), then applies
   inserts, updates, and deletes on the target.
 
   By default, only permission sets with IsOwnedByProfile = false are considered. Use --include-profile-owned to include
   profile-owned (shadow) permission sets.
 
-  Object-level permissions are synced for the same permission sets and objects as the selected fields (narrow scope).
-
 EXAMPLES
   Copy FLS for two fields between aliases `org1` and `org2`:
 
-    $ sf migrate permset copy --source-org org1 --target-org org2 --fields \
+    $ sf migrate permset copy --source-org org1 --target-org org2 --perms \
       "Account.My_Field__c,Custom_Object__c.Other__c"
+
+  Object-level permissions for Account only, plus one field on Contact:
+
+    $ sf migrate permset copy -s org1 -t org2 --perms "Account,Contact:Email__c"
 
   Use colon separators and include profile-owned permission sets:
 
-    $ sf migrate permset copy -s org1 -t org2 --fields "Object__c:Field__c" --include-profile-owned
+    $ sf migrate permset copy -s org1 -t org2 --perms "Object__c:Field__c" --include-profile-owned
 ```
 
 _See code: [src/commands/migrate/permset/copy.ts](https://github.com/wisefox/plugin-migrate-permset-perms/blob/v1.0.0/src/commands/migrate/permset/copy.ts)_
@@ -159,7 +171,7 @@ _See code: [src/commands/migrate/permset/copy.ts](https://github.com/wisefox/plu
 
 - Permission sets are matched across orgs by **API name** (`PermissionSet.Name`) and **NamespacePrefix**. If the same API name exists in different namespaces, resolve collisions by ensuring metadata is unambiguous on both sides.
 - Only permission sets that already exist on the **target** are updated. Source-only permission sets are reported in JSON output under `skippedPermissionSets` and are not created on the target.
-- Object permissions are synced for the **same permission sets and objects** implied by your `--fields` selection (not every permission set in the org that touches those objects).
+- **Object-only** tokens (e.g. `Account`) sync **ObjectPermissions** for that object for **every matched** permission set on both orgs. **Field** tokens sync **FieldPermissions** only for that field; if you do **not** pass any object-only token, object-level rows for that object are synced only for permission sets that have source field rows. If you pass **both** (e.g. `Account,Account.Name`), object-level sync covers all matched sets for the objects in your `--perms` list, and the source query includes **ObjectPermissions** for every matched permission set so rows are not missed when discovery omitted a parent.
 - DML order on the target is: insert **ObjectPermissions** then **FieldPermissions**, then updates in the same order, then delete **FieldPermissions** then **ObjectPermissions**, so object rows exist before field rows and revokes remove field rows before object rows.
 
 ### Salesforce API references

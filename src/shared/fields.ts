@@ -1,48 +1,81 @@
-/** One Object.Field pair from --fields (API names). */
-export type FieldSpec = {
+/**
+ * Parsing for `--perms`: object API name alone, or `Object.Field` / `Object:Field` for field-level FLS.
+ */
+
+/** Sync ObjectPermissions only for this object (no FieldPermissions). */
+export type ObjectPermSpec = {
+  kind: 'object';
+  objectApiName: string;
+  /** Dedup key */
+  canonical: string;
+};
+
+/** Sync FieldPermissions (and object perms for this object for PS that have source field rows). */
+export type FieldPermSpec = {
+  kind: 'field';
   objectApiName: string;
   fieldApiName: string;
   /** Full API name used in FieldPermissions.Field, e.g. Account.Name */
   canonicalField: string;
 };
 
-function splitObjectAndField(token: string): [string, string] {
+export type PermSpec = ObjectPermSpec | FieldPermSpec;
+
+/** Split one token on the first `.` or `:` (whichever appears first if both exist). Returns null if neither. */
+function firstObjectFieldSeparator(token: string): number {
   const colon = token.indexOf(':');
   const dot = token.indexOf('.');
-  let sep = -1;
   if (colon >= 0 && dot >= 0) {
-    sep = Math.min(colon, dot);
-  } else {
-    sep = Math.max(colon, dot);
+    return Math.min(colon, dot);
   }
-  if (sep < 0) {
-    throw new Error(`Invalid field token "${token}": expected Object.Field or Object:Field`);
-  }
-  const objectApiName = token.slice(0, sep).trim();
-  const fieldApiName = token.slice(sep + 1).trim();
-  if (!objectApiName || !fieldApiName) {
-    throw new Error(`Invalid field token "${token}": missing object or field name`);
-  }
-  return [objectApiName, fieldApiName];
+  return Math.max(colon, dot);
 }
 
-/** Parse comma-separated --fields; dedupe by canonicalField. */
-export function parseFields(raw: string): FieldSpec[] {
+/**
+ * Comma-separated tokens: `Account` (object perms only), or `Object.Field` / `Object:Field` (field perms only).
+ * Deduped by canonical string per token kind.
+ */
+export function parsePerms(raw: string): PermSpec[] {
   const parts = raw
     .split(',')
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
-  const byCanon = new Map<string, FieldSpec>();
+  const byCanon = new Map<string, PermSpec>();
   for (const p of parts) {
-    const [objectApiName, fieldApiName] = splitObjectAndField(p);
+    const sep = firstObjectFieldSeparator(p);
+    if (sep < 0) {
+      const objectApiName = p.trim();
+      if (!objectApiName) {
+        throw new Error(`Invalid permission token "${p}": empty object name`);
+      }
+      const canonical = `object:${objectApiName}`;
+      if (!byCanon.has(canonical)) {
+        byCanon.set(canonical, { kind: 'object', objectApiName, canonical });
+      }
+      continue;
+    }
+    const objectApiName = p.slice(0, sep).trim();
+    const fieldApiName = p.slice(sep + 1).trim();
+    if (!objectApiName || !fieldApiName) {
+      throw new Error(`Invalid permission token "${p}": expected Object.Field or Object:Field`);
+    }
     const canonicalField = `${objectApiName}.${fieldApiName}`;
     if (!byCanon.has(canonicalField)) {
-      byCanon.set(canonicalField, { objectApiName, fieldApiName, canonicalField });
+      byCanon.set(canonicalField, { kind: 'field', objectApiName, fieldApiName, canonicalField });
     }
   }
   return [...byCanon.values()];
 }
 
-export function uniqueObjectNames(specs: FieldSpec[]): string[] {
+/** Distinct object API names from all permission specs (field + object-only). */
+export function uniqueObjectNamesFromPerms(specs: PermSpec[]): string[] {
   return [...new Set(specs.map((s) => s.objectApiName))];
+}
+
+export function fieldSpecs(specs: PermSpec[]): FieldPermSpec[] {
+  return specs.filter((s): s is FieldPermSpec => s.kind === 'field');
+}
+
+export function objectOnlySpecs(specs: PermSpec[]): ObjectPermSpec[] {
+  return specs.filter((s): s is ObjectPermSpec => s.kind === 'object');
 }

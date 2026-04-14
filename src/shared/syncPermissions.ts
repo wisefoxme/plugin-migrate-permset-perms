@@ -1,9 +1,17 @@
 /* eslint-disable no-await-in-loop -- DML runs in sequential batches */
 
+/**
+ * Cross-org permission sync: compares source vs target FieldPermissions and ObjectPermissions,
+ * then applies inserts/updates/deletes on the target (source wins).
+ *
+ * Flow: discover FieldPermissions and/or ObjectPermissions (from `--perms`) → match PermissionSet rows →
+ * build maps → diff → DML. Object-only tokens sync ObjectPermissions only; field tokens sync FLS (and object
+ * perms for those PS/objects via field scope).
+ */
+
 import type { Connection } from '@salesforce/core';
 import { SfError } from '@salesforce/core';
-import type { FieldSpec } from './fields.js';
-import { uniqueObjectNames } from './fields.js';
+import { fieldSpecs, objectOnlySpecs, uniqueObjectNamesFromPerms, type PermSpec } from './fields.js';
 import { permissionSetKey } from './permissionSetKeys.js';
 import {
   chunkArray,
@@ -11,6 +19,7 @@ import {
   queryFieldPermissionsForFields,
   queryFieldPermissionsForParentsAndFields,
   queryObjectPermissions,
+  queryObjectPermissionsForSobjectTypesDiscovery,
   queryPermissionSetsByDeveloperNames,
   type FieldPermissionRecord,
   type ObjectPermissionRecord,
@@ -34,7 +43,9 @@ export type SyncResult = {
   warnings: string[];
 };
 
+/** Composite key: permission set match key + SobjectType + Field API name (see `fieldMapKey`). */
 type FieldKey = string;
+/** Composite key: permission set match key + SobjectType (see `objectMapKey`). */
 type ObjectKey = string;
 
 type TargetObjectPermRow = {
@@ -42,19 +53,29 @@ type TargetObjectPermRow = {
   booleans: Record<string, boolean>;
 };
 
+/** Stable key for one FieldPermissions row: `psKey##SobjectType##Field`. */
 function fieldMapKey(psKey: string, sobjectType: string, field: string): FieldKey {
   return `${psKey}##${sobjectType}##${field}`;
 }
 
+/** Stable key for one ObjectPermissions row: `psKey##SobjectType`. */
 function objectMapKey(psKey: string, sobjectType: string): ObjectKey {
   return `${psKey}##${sobjectType}`;
 }
 
+/** Map a FieldPermissions query row to our cross-org permission set key. */
 function psKeyFromFieldRow(row: FieldPermissionRecord): string {
   const p = row.Parent;
   return permissionSetKey(p?.NamespacePrefix, p?.Name);
 }
 
+/** Map an ObjectPermissions query row to our cross-org permission set key (when Parent is selected). */
+function psKeyFromObjectRow(row: ObjectPermissionRecord): string {
+  const p = row.Parent;
+  return permissionSetKey(p?.NamespacePrefix, p?.Name);
+}
+
+/** Extract the boolean columns we care about from an ObjectPermissions row. */
 function pickObjectBooleans(row: Record<string, unknown>): Record<string, boolean> {
   const out: Record<string, boolean> = {};
   for (const f of OBJECT_PERMISSION_BOOLEAN_FIELDS) {
@@ -67,20 +88,44 @@ function objectBooleansEqual(a: Record<string, boolean>, b: Record<string, boole
   return OBJECT_PERMISSION_BOOLEAN_FIELDS.every((f) => a[f] === b[f]);
 }
 
+/**
+ * Load FLS/object perms from both orgs, match permission sets, diff, and apply changes on `target`.
+ *
+ * @param metadataWarnings - Preflight warnings (e.g. field missing on source); copied into the result.
+ */
 export async function syncPermissionSets(
   source: Connection,
   target: Connection,
-  specs: FieldSpec[],
+  specs: PermSpec[],
   profileOwned: boolean,
   metadataWarnings: string[]
 ): Promise<SyncResult> {
   const warnings = [...metadataWarnings];
-  const canonicalFields = specs.map((s) => s.canonicalField);
-  const objects = uniqueObjectNames(specs);
+  const fs = fieldSpecs(specs);
+  const objectOnly = objectOnlySpecs(specs);
+  const canonicalFields = fs.map((s) => s.canonicalField);
+  const objectsObjectOnly = [...new Set(objectOnly.map((s) => s.objectApiName))];
+  const allObjectTypes = uniqueObjectNamesFromPerms(specs);
 
   const skippedPermissionSets: Array<{ key: string; reason: string }> = [];
 
-  const sourceFieldRows = await queryFieldPermissionsForFields(source, canonicalFields, profileOwned);
+  // Field discovery (both orgs). Object-only discovery for matching PS when there are no field tokens.
+  const [sourceFieldRows, targetFieldRowsForDiscovery, sourceObjectDisc, targetObjectDisc] = await Promise.all([
+    queryFieldPermissionsForFields(source, canonicalFields, profileOwned),
+    queryFieldPermissionsForFields(target, canonicalFields, profileOwned),
+    queryObjectPermissionsForSobjectTypesDiscovery(
+      source,
+      objectsObjectOnly,
+      OBJECT_PERMISSION_BOOLEAN_FIELDS,
+      profileOwned
+    ),
+    queryObjectPermissionsForSobjectTypesDiscovery(
+      target,
+      objectsObjectOnly,
+      OBJECT_PERMISSION_BOOLEAN_FIELDS,
+      profileOwned
+    ),
+  ]);
 
   const sourceParentIdToPsKey = new Map<string, string>();
   for (const row of sourceFieldRows) {
@@ -88,27 +133,64 @@ export async function syncPermissionSets(
       sourceParentIdToPsKey.set(row.ParentId, psKeyFromFieldRow(row));
     }
   }
+  for (const row of sourceObjectDisc) {
+    if (!sourceParentIdToPsKey.has(row.ParentId)) {
+      sourceParentIdToPsKey.set(row.ParentId, psKeyFromObjectRow(row));
+    }
+  }
 
-  const devNames = [...new Set(sourceFieldRows.map((r) => r.Parent?.Name).filter((d): d is string => Boolean(d)))];
+  const devNames = [
+    ...new Set(
+      [...sourceFieldRows, ...targetFieldRowsForDiscovery, ...sourceObjectDisc, ...targetObjectDisc]
+        .map((r) => r.Parent?.Name)
+        .filter((d): d is string => Boolean(d))
+    ),
+  ];
 
-  const targetPsRows = await queryPermissionSetsByDeveloperNames(target, devNames, profileOwned);
+  const [sourcePsRows, targetPsRows] = await Promise.all([
+    queryPermissionSetsByDeveloperNames(source, devNames, profileOwned),
+    queryPermissionSetsByDeveloperNames(target, devNames, profileOwned),
+  ]);
+  const sourceByKey = indexPermissionSetsByKey(sourcePsRows);
   const targetByKey = indexPermissionSetsByKey(targetPsRows);
+
+  const sourcePsKeysFromFieldsOnly = new Set(sourceFieldRows.map(psKeyFromFieldRow));
+  const sourcePsKeysFromObjectOnlyDisc = new Set(sourceObjectDisc.map(psKeyFromObjectRow));
 
   const sourceKeysSeen = new Set<string>();
   for (const row of sourceFieldRows) {
     sourceKeysSeen.add(psKeyFromFieldRow(row));
   }
+  for (const row of sourceObjectDisc) {
+    sourceKeysSeen.add(psKeyFromObjectRow(row));
+  }
 
-  for (const k of sourceKeysSeen) {
+  const targetKeysSeen = new Set<string>();
+  for (const row of targetFieldRowsForDiscovery) {
+    targetKeysSeen.add(psKeyFromFieldRow(row));
+  }
+  for (const row of targetObjectDisc) {
+    targetKeysSeen.add(psKeyFromObjectRow(row));
+  }
+
+  const unionKeysSeen = new Set<string>([...sourceKeysSeen, ...targetKeysSeen]);
+
+  // PS keys that appear in field rows on either side but only exist in one org cannot be synced.
+  for (const k of unionKeysSeen) {
     if (!targetByKey.has(k)) {
       skippedPermissionSets.push({
         key: k,
         reason: 'No matching PermissionSet (Name and NamespacePrefix) on the target org.',
       });
+    } else if (!sourceByKey.has(k)) {
+      skippedPermissionSets.push({
+        key: k,
+        reason: 'No matching PermissionSet (Name and NamespacePrefix) on the source org.',
+      });
     }
   }
 
-  const matchedKeys = new Set([...sourceKeysSeen].filter((k) => targetByKey.has(k)));
+  const matchedKeys = new Set([...unionKeysSeen].filter((k) => sourceByKey.has(k) && targetByKey.has(k)));
 
   if (matchedKeys.size === 0) {
     return {
@@ -119,27 +201,61 @@ export async function syncPermissionSets(
     };
   }
 
-  const sourceParentIds = [...new Set(sourceFieldRows.map((r) => r.ParentId))];
+  // Ensure every matched permission set on the source contributes ParentId (PermissionSet Id) so we load
+  // **all** ObjectPermissions for `allObjectTypes`. Discovery alone can omit a PS (e.g. only seen on target,
+  // or field rows removed on source) and then source object rows were never queried.
+  for (const k of matchedKeys) {
+    const ps = sourceByKey.get(k);
+    if (ps && !sourceParentIdToPsKey.has(ps.Id)) {
+      sourceParentIdToPsKey.set(ps.Id, k);
+    }
+  }
+
+  const sourceParentIdsFromDiscovery = [...new Set([...sourceFieldRows, ...sourceObjectDisc].map((r) => r.ParentId))];
+  const sourceParentIdsFromMatched = [...matchedKeys].map((k) => sourceByKey.get(k)!.Id);
+  const sourceParentIds = [...new Set([...sourceParentIdsFromDiscovery, ...sourceParentIdsFromMatched])];
 
   const sourceObjectRows = await queryObjectPermissions(
     source,
     sourceParentIds,
-    objects,
+    allObjectTypes,
     OBJECT_PERMISSION_BOOLEAN_FIELDS,
     profileOwned
   );
 
-  const targetParentIds = [...new Set([...matchedKeys].map((k) => targetByKey.get(k)!.Id))];
+  /** Target parent IDs for all matched PS (used for field FLS diff, including removing target-only rows). */
+  const targetParentIdsForFields = [...new Set([...matchedKeys].map((k) => targetByKey.get(k)!.Id))];
+
+  /**
+   * Object-level sync on target: PS that have source field/object discovery rows, **or** any matched PS when
+   * the user requested object-only tokens (`Account`) so we sync ObjectPermissions for every matched set.
+   * Otherwise target-only object rows could never be deleted when the source had no discovery row for that PS.
+   */
+  const keysForObjectSync = new Set(
+    [...matchedKeys].filter((k) => {
+      if (sourcePsKeysFromFieldsOnly.has(k) || sourcePsKeysFromObjectOnlyDisc.has(k)) {
+        return true;
+      }
+      return objectOnly.length > 0;
+    })
+  );
+  const targetParentIdsForObjects = [...new Set([...keysForObjectSync].map((k) => targetByKey.get(k)!.Id))];
 
   const [targetFieldRows, targetObjectRows] = await Promise.all([
-    queryFieldPermissionsForParentsAndFields(target, targetParentIds, canonicalFields, profileOwned),
-    queryObjectPermissions(target, targetParentIds, objects, OBJECT_PERMISSION_BOOLEAN_FIELDS, profileOwned),
+    queryFieldPermissionsForParentsAndFields(target, targetParentIdsForFields, canonicalFields, profileOwned),
+    queryObjectPermissions(
+      target,
+      targetParentIdsForObjects,
+      allObjectTypes,
+      OBJECT_PERMISSION_BOOLEAN_FIELDS,
+      profileOwned
+    ),
   ]);
 
   const sourceFieldMap = buildSourceFieldMap(sourceFieldRows, matchedKeys);
   const targetFieldMap = buildTargetFieldMap(targetFieldRows, targetByKey);
 
-  const sourceObjectMap = buildSourceObjectMapWithParentMap(sourceObjectRows, sourceParentIdToPsKey, matchedKeys);
+  const sourceObjectMap = buildSourceObjectMapWithParentMap(sourceObjectRows, sourceParentIdToPsKey, keysForObjectSync);
   const targetObjectMap = buildTargetObjectMap(targetObjectRows, targetByKey);
 
   const fieldOps = diffFieldPermissions(sourceFieldMap, targetFieldMap, targetByKey);
@@ -155,6 +271,7 @@ export async function syncPermissionSets(
   };
 }
 
+/** Source FLS map: one entry per (PS key × object × field) that is both in `rows` and `matchedKeys`. */
 function buildSourceFieldMap(
   rows: FieldPermissionRecord[],
   matchedKeys: Set<string>
@@ -171,6 +288,7 @@ function buildSourceFieldMap(
   return m;
 }
 
+/** Target FLS map: includes Salesforce row `Id` so we can update/delete. */
 function buildTargetFieldMap(
   rows: FieldPermissionRecord[],
   targetByKey: Map<string, PermissionSetRow>
@@ -191,15 +309,20 @@ function buildTargetFieldMap(
   return m;
 }
 
+/**
+ * Source object-level booleans keyed by `objectMapKey`. `parentIdToPsKey` comes from source FieldPermissions.
+ *
+ * @param scopeKeys - Only PS keys in this set (typically `keysForObjectSync`) are included.
+ */
 function buildSourceObjectMapWithParentMap(
   rows: ObjectPermissionRecord[],
   parentIdToPsKey: Map<string, string>,
-  matchedKeys: Set<string>
+  scopeKeys: Set<string>
 ): Map<ObjectKey, Record<string, boolean>> {
   const m = new Map<ObjectKey, Record<string, boolean>>();
   for (const row of rows) {
     const psKey = parentIdToPsKey.get(row.ParentId);
-    if (!psKey || !matchedKeys.has(psKey)) {
+    if (!psKey || !scopeKeys.has(psKey)) {
       continue;
     }
     const k = objectMapKey(psKey, String(row.SobjectType));
@@ -208,6 +331,7 @@ function buildSourceObjectMapWithParentMap(
   return m;
 }
 
+/** Target object-level rows keyed by `objectMapKey`, with row id for updates/deletes. */
 function buildTargetObjectMap(
   rows: ObjectPermissionRecord[],
   targetByKey: Map<string, PermissionSetRow>
@@ -264,6 +388,7 @@ type ObjectOps = {
   deletes: ObjectDelete[];
 };
 
+/** Inverse of `fieldMapKey` (field segment may contain `##` so we join the tail). */
 function parseFieldCompositeKey(k: FieldKey): { psKey: string; sobjectType: string; field: string } {
   const parts = k.split('##');
   if (parts.length < 3) {
@@ -273,6 +398,7 @@ function parseFieldCompositeKey(k: FieldKey): { psKey: string; sobjectType: stri
   return { psKey, sobjectType, field: rest.join('##') };
 }
 
+/** Inverse of `objectMapKey`. */
 function parseObjectCompositeKey(k: ObjectKey): { psKey: string; sobjectType: string } {
   const idx = k.indexOf('##');
   if (idx < 0) {
@@ -281,7 +407,11 @@ function parseObjectCompositeKey(k: ObjectKey): { psKey: string; sobjectType: st
   return { psKey: k.slice(0, idx), sobjectType: k.slice(idx + 2) };
 }
 
-function diffFieldPermissions(
+/**
+ * Field-level diff: insert/update from `source`; delete any `target` key missing from `source`.
+ * Exported for unit tests (e.g. source empty ⇒ delete target-only rows).
+ */
+export function diffFieldPermissions(
   source: Map<FieldKey, { read: boolean; edit: boolean }>,
   target: Map<FieldKey, { id: string; read: boolean; edit: boolean }>,
   targetByKey: Map<string, PermissionSetRow>
@@ -319,6 +449,7 @@ function diffFieldPermissions(
   return { inserts, updates, deletes };
 }
 
+/** Same idea as `diffFieldPermissions` for ObjectPermissions (boolean columns in `OBJECT_PERMISSION_BOOLEAN_FIELDS`). */
 function diffObjectPermissions(
   source: Map<ObjectKey, Record<string, boolean>>,
   target: Map<ObjectKey, TargetObjectPermRow>,
@@ -369,6 +500,7 @@ type DmlCounts = {
   object: { inserted: number; updated: number; deleted: number };
 };
 
+/** Run create/update then deletes in batch on the target connection. */
 async function applyObjectAndFieldPermissions(
   conn: Connection,
   objectOps: ObjectOps,
@@ -423,6 +555,7 @@ async function applyObjectAndFieldPermissions(
   await runCreates('FieldPermissions', fieldOps.inserts as unknown as Array<Record<string, unknown>>);
   await runUpdates('ObjectPermissions', objectOps.updates as unknown as Array<Record<string, unknown>>);
   await runUpdates('FieldPermissions', fieldOps.updates as unknown as Array<Record<string, unknown>>);
+  // Remove FLS rows before object-level rows when both are deleted (narrow dependency).
   await runDeletes(
     'FieldPermissions',
     fieldOps.deletes.map((d) => d.Id)

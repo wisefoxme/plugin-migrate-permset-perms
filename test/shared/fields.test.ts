@@ -1,21 +1,48 @@
 import { expect } from 'chai';
-import { parseFields, uniqueObjectNames } from '../../src/shared/fields.js';
+import { fieldSpecs, objectOnlySpecs, parsePerms, uniqueObjectNamesFromPerms } from '../../src/shared/fields.js';
 
-describe('parseFields', () => {
-  it('parses dot and colon separators and dedupes', () => {
-    const specs = parseFields('Account.Name, Contact:Email__c, Account.Name');
+describe('parsePerms', () => {
+  it('parses dot and colon field separators and dedupes', () => {
+    const specs = parsePerms('Account.Name, Contact:Email__c, Account.Name');
     expect(specs).to.have.length(2);
-    expect(specs.map((s) => s.canonicalField).sort()).to.deep.equal(['Account.Name', 'Contact.Email__c']);
+    const fields = fieldSpecs(specs);
+    expect(fields.map((s) => s.canonicalField).sort()).to.deep.equal(['Account.Name', 'Contact.Email__c']);
   });
 
-  it('throws on invalid token', () => {
-    expect(() => parseFields('no_separator')).to.throw();
+  it('parses object-only tokens', () => {
+    const specs = parsePerms('Account, Custom_Object__c');
+    expect(specs).to.have.length(2);
+    expect(
+      objectOnlySpecs(specs)
+        .map((s) => s.objectApiName)
+        .sort()
+    ).to.deep.equal(['Account', 'Custom_Object__c']);
+  });
+
+  it('mixes object and field tokens', () => {
+    const specs = parsePerms('Account, Contact.Email');
+    expect(fieldSpecs(specs)).to.have.length(1);
+    expect(objectOnlySpecs(specs)).to.have.length(1);
+    expect(uniqueObjectNamesFromPerms(specs).sort()).to.deep.equal(['Account', 'Contact']);
+  });
+
+  it('treats a single token without separator as an object API name', () => {
+    const specs = parsePerms('no_separator');
+    expect(objectOnlySpecs(specs)).to.have.length(1);
+  });
+
+  it('throws when field token has an empty object or field segment', () => {
+    expect(() => parsePerms('.Name')).to.throw();
+  });
+
+  it('throws on empty field segment after separator', () => {
+    expect(() => parsePerms('Account.')).to.throw();
   });
 });
 
-describe('uniqueObjectNames', () => {
-  it('returns unique object API names', () => {
-    const specs = parseFields('A.F1,B.F2,A.F3');
-    expect(uniqueObjectNames(specs).sort()).to.deep.equal(['A', 'B']);
+describe('uniqueObjectNamesFromPerms', () => {
+  it('returns unique object API names from field and object specs', () => {
+    const specs = parsePerms('A.F1,B.F2,A,Object__c');
+    expect(uniqueObjectNamesFromPerms(specs).sort()).to.deep.equal(['A', 'B', 'Object__c']);
   });
 });

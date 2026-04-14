@@ -1,7 +1,11 @@
+/**
+ * CLI: `sf migrate permset copy` — validates orgs and metadata, then delegates to `syncPermissionSets`.
+ */
+
 import { Messages, Org, SfError } from '@salesforce/core';
 import { SfCommand, Flags } from '@salesforce/sf-plugins-core';
-import { parseFields } from '../../../shared/fields.js';
-import { validateFieldMetadata } from '../../../shared/metadata.js';
+import { parsePerms } from '../../../shared/fields.js';
+import { validatePermMetadata } from '../../../shared/metadata.js';
 import { syncPermissionSets, type SyncResult } from '../../../shared/syncPermissions.js';
 
 Messages.importMessagesDirectoryFromMetaUrl(import.meta.url);
@@ -24,10 +28,10 @@ export default class MigratePermsetCopy extends SfCommand<SyncResult> {
       required: true,
       summary: messages.getMessage('flags.target-org.summary'),
     }),
-    fields: Flags.string({
-      char: 'f',
+    perms: Flags.string({
+      char: 'p',
       required: true,
-      summary: messages.getMessage('flags.fields.summary'),
+      summary: messages.getMessage('flags.perms.summary'),
     }),
     'include-profile-owned': Flags.boolean({
       summary: messages.getMessage('flags.include-profile-owned.summary'),
@@ -38,12 +42,17 @@ export default class MigratePermsetCopy extends SfCommand<SyncResult> {
   public async run(): Promise<SyncResult> {
     const { flags } = await this.parse(MigratePermsetCopy);
 
+    // 1) Parse --perms; 2) resolve orgs; 3) describe metadata; 4) sync on target.
     let specs;
     try {
-      specs = parseFields(flags.fields);
+      specs = parsePerms(flags.perms);
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
-      throw new SfError(err.message, 'InvalidFields');
+      throw new SfError(err.message, 'InvalidPerms');
+    }
+
+    if (specs.length === 0) {
+      throw messages.createError('errors.EmptyPerms');
     }
 
     const sourceOrg = await Org.create({ aliasOrUsername: flags['source-org'] });
@@ -57,7 +66,7 @@ export default class MigratePermsetCopy extends SfCommand<SyncResult> {
     const source = sourceOrg.getConnection(flags['api-version']);
     const target = targetOrg.getConnection(flags['api-version']);
 
-    const { warnings: metaWarnings } = await validateFieldMetadata(source, target, specs);
+    const { warnings: metaWarnings } = await validatePermMetadata(source, target, specs);
 
     this.log(messages.getMessage('info.start', [String(specs.length)]));
 
